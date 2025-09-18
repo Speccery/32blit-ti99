@@ -24,3 +24,8 @@ sys-stm32-base-class-jumps.txt
 sys-stm32-sp-outside-class.txt
 sys-stm32.txt
 tms9900-stm32.txt
+.DS_Store
+history.txt
+32blit-ti99.code-workspace
+m0-analysis.txt
+m4-analysis.txt
