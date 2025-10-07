@@ -126,25 +126,44 @@ void ScreenSDL::pixel(const Point& p) {
 }
 
 void ScreenSDL::text(const std::string& str, const Point& pos) {
-    // Simple 8x8 bitmap font rendering - very basic implementation
-    // For now, just draw white pixels for each character position
+    // Proper bitmap font rendering using TI font data
     uint32_t color = pen.to_rgba();
     int x = pos.x;
     int y = pos.y;
     
     for (char c : str) {
         if (c >= 32 && c < 128) {
-            // Very simple character rendering - just a rectangle for now
-            // In a full implementation, you'd use the ti_font_data
-            for (int dy = 0; dy < 8; dy++) {
-                for (int dx = 0; dx < 6; dx++) {
-                    if (dx == 0 || dx == 5 || dy == 0 || dy == 7) {
-                        set_pixel(x + dx, y + dy, color);
+            // Get font data for this character (offset by 32 for printable chars)
+            int char_index = c - 32;
+            if (char_index >= 0 && char_index < 96) {  // Bounds check
+                uint8_t *font_data = ti_font_data[char_index];
+                int char_width = ti_font_width[char_index];
+                
+                // Clamp character width to reasonable bounds
+                if (char_width > 8) char_width = 8;
+                if (char_width < 1) char_width = 6;  // Default width
+                
+                // Render the character bitmap
+                for (int dy = 0; dy < 8; dy++) {
+                    if (y + dy >= 0 && y + dy < height) {  // Y bounds check
+                        uint8_t row = font_data[dy];
+                        for (int dx = 0; dx < char_width; dx++) {
+                            if (x + dx >= 0 && x + dx < width) {  // X bounds check
+                                if (row & (0x80 >> dx)) {  // Check if pixel is set
+                                    set_pixel(x + dx, y + dy, color);
+                                }
+                            }
+                        }
                     }
                 }
+                x += char_width; // Use proportional width
+            } else {
+                x += 6;  // Default advance for invalid characters
             }
+        } else {
+            // For non-printable characters, just advance by 6 pixels
+            x += 6;
         }
-        x += 8; // Character width
         if (x >= width) break;
     }
 }
@@ -248,7 +267,19 @@ void ti99_render(uint32_t time, uint32_t* framebuffer, int width, int height) {
         cpu.tms9918.screen.bounds.w = width;
         cpu.tms9918.screen.data = (uint8_t*)framebuffer;
         cpu.tms9918.screen.row_stride = width * 4; // 4 bytes per pixel (RGBA)
-        cpu.tms9918.screen.format = tms9918_t::screen_t::RGB; // Use RGB format
+        cpu.tms9918.screen.format = tms9918_t::screen_t::RGBA32; // Use RGBA32 format
+        
+        // Debug: Check TMS9918 registers for mode switches
+        static uint8_t last_reg0 = 0xFF, last_reg1 = 0xFF;
+        uint8_t reg0 = cpu.tms9918.regs[0];
+        uint8_t reg1 = cpu.tms9918.regs[1];
+        
+        if (reg0 != last_reg0 || reg1 != last_reg1) {
+            printf("VDP Mode change: R0=%02X R1=%02X (was R0=%02X R1=%02X)\n", 
+                   reg0, reg1, last_reg0, last_reg1);
+            last_reg0 = reg0;
+            last_reg1 = reg1;
+        }
         
         uint32_t t = cpu.tms9918.render(ti_rendered, 15);
         if(debug_show_pixel) {

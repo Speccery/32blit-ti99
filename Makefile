@@ -17,33 +17,40 @@ INCLUDES = -I.
 # Target executable
 TARGET = ti99-emulator
 
+# Build directory for object files
+BUILD_DIR = build
+
 # Source files
 CXX_SOURCES = main.cpp ti99_sdl.cpp tms9900.cpp tms9918.cpp sys.cpp
 C_SOURCES = 994arom.c 994agrom.c invadersrom.c invadersgrom.c multicolorrom.c
 
-# Object files
+# Object files (placed in build directory)
 CXX_OBJECTS = $(CXX_SOURCES:.cpp=.o)
 C_OBJECTS = $(C_SOURCES:.c=.o)
-OBJECTS = $(CXX_OBJECTS) $(C_OBJECTS)
+OBJECTS = $(addprefix $(BUILD_DIR)/, $(CXX_OBJECTS) $(C_OBJECTS))
 
 # Default target
 all: $(TARGET)
 
+# Create build directory
+$(BUILD_DIR):
+	mkdir -p $(BUILD_DIR)
+
 # Link the executable
-$(TARGET): $(OBJECTS)
+$(TARGET): $(BUILD_DIR) $(OBJECTS)
 	$(CXX) $(OBJECTS) -o $(TARGET) $(SDL_LIBS)
 
 # Compile C++ files
-%.o: %.cpp
+$(BUILD_DIR)/%.o: %.cpp
 	$(CXX) $(CXXFLAGS) $(INCLUDES) $(SDL_CFLAGS) -c $< -o $@
 
 # Compile C files
-%.o: %.c
+$(BUILD_DIR)/%.o: %.c
 	$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
 
 # Clean build files
 clean:
-	rm -f $(OBJECTS) $(TARGET)
+	rm -rf $(BUILD_DIR) $(TARGET)
 
 # Install SDL2 (for macOS with Homebrew)
 install-deps:

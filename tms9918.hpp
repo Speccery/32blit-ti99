@@ -18,7 +18,7 @@ struct tms9918_t {
 
     // 32-blit compatible variables.
     struct screen_t {
-        enum pixelformat_t { RGB565, RGB } format;  // RGB = RGB888
+        enum pixelformat_t { RGB565, RGB, RGBA32 } format;  // RGB = RGB888, RGBA32 = RGBA8888
         uint8_t *data;
         struct bounds_t {
             int w;

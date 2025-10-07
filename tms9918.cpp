@@ -73,6 +73,38 @@ uint32_t tms9918_t::render(uint8_t *fp, int yoffset) {
                 p++;
             }
         }
+    } else if(screen.format == screen_t::RGBA32) {
+        // 32 bit RGBA
+        for(int y=0; y<192; y++) {
+            uint8_t *p = fp + (y << 7) + x_src_offset;
+            uint32_t *d = (uint32_t *)(screen.data + (yoffset+y)*screen.row_stride+4*x_dest_offset);
+            int pixels_to_render = 128 - x_src_offset;  // Don't go beyond buffer
+            for(int x=0; x<pixels_to_render; x++) {
+                // Two pixels per loop here.
+                uint32_t px = *p >> 4;
+                if (px < 16) {  // Bounds check
+                    uint8_t r = palette_rgb888[px << 2];
+                    uint8_t g = palette_rgb888[(px << 2) + 1];
+                    uint8_t b = palette_rgb888[(px << 2) + 2];
+                    d[0] = 0xFF000000 | (r << 16) | (g << 8) | b;  // ARGB format
+                } else {
+                    d[0] = 0xFF000000;  // Black for invalid pixels
+                }
+                
+                px = *p & 0xF;
+                if (px < 16) {  // Bounds check
+                    uint8_t r = palette_rgb888[px << 2];
+                    uint8_t g = palette_rgb888[(px << 2) + 1];
+                    uint8_t b = palette_rgb888[(px << 2) + 2];
+                    d[1] = 0xFF000000 | (r << 16) | (g << 8) | b;  // ARGB format
+                } else {
+                    d[1] = 0xFF000000;  // Black for invalid pixels
+                }
+                
+                d += 2;
+                p++;
+            }
+        }
 
     }    
     uint32_t end = now_us();

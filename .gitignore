@@ -30,3 +30,7 @@ history.txt
 m0-analysis.txt
 m4-analysis.txt
 build-2025
+
+# SDL version build artifacts
+ti99-emulator
+*.o
