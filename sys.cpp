@@ -3,9 +3,14 @@
 // The idea is that this one is independent of the target platform.
 // EP 2022-02-02
 
-#include "ti99.hpp"
 #include <cstring>  // memcpy
+#include <stdint.h>
+#include <stdio.h>
 #include "sys.hpp"
+
+// Forward declarations for timing functions  
+uint32_t now_us();
+uint32_t us_diff(uint32_t start, uint32_t end);
 
 // #define VERIFY comes now from cmake
 

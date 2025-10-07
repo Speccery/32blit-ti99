@@ -7,8 +7,26 @@
     {
       "type": "lldb",
       "request": "launch",
-      "name": "Debug",
-      "program": "${command:cmake.launchTargetPath}",
+      "name": "Debug TI-99/4A Emulator",
+      "program": "${workspaceFolder}/ti99-emulator",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "build"
+    },
+    {
+      "type": "lldb",
+      "request": "launch",
+      "name": "Debug TI-99/4A Emulator (Debug Build)",
+      "program": "${workspaceFolder}/ti99-emulator",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "build debug"
+    },
+    {
+      "type": "lldb",
+      "request": "launch",
+      "name": "Debug TI-99/4A Emulator (No Build)",
+      "program": "${workspaceFolder}/ti99-emulator",
       "args": [],
       "cwd": "${workspaceFolder}"
     }

@@ -1,8 +1,11 @@
 // tms9918.cpp
 
-#include "ti99.hpp"
-
 #include "tms9918.hpp"
+#include <stdint.h>
+
+// Forward declarations for timing functions
+uint32_t now_us();
+uint32_t us_diff(uint32_t start, uint32_t end);
 
 // TMS9918 colors from my tms9918.v verilog code.
 // Map the 16-colors into 8-bit RGB.

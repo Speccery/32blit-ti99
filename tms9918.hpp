@@ -1,6 +1,9 @@
 // tms9918.hpp
 // implementation of the tms9918
 
+#include <stdint.h>
+#include <cstring>
+
 struct tms9918_t {
     uint8_t regs[8];
     uint8_t *framebuf;

@@ -3,6 +3,13 @@
 // The idea is that this one is independent of the target platform.
 // EP 2022-02-02
 
+#include <stdint.h>
+#include <stdio.h>
+
+// Forward declarations for timing functions (originally from 32blit)
+uint32_t now_us();
+uint32_t us_diff(uint32_t start, uint32_t end);
+
 #include "tms9900.hpp"
 #include "grom.hpp"
 #include "tms9918.hpp"

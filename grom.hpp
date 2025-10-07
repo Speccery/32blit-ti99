@@ -2,7 +2,7 @@
 // GROM chip implementation
 // Erik Piehl (C) 2021
 #include <sys/types.h>
-// #include <stdio.h>    // DEBUG printf
+#include <stdio.h>    // printf
 
 #define DEBUG_GROM 
 #ifdef DEBUG_GROM

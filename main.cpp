@@ -7,12 +7,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include "ti99_sdl.hpp"
 
 // Window dimensions - using TI-99/4A native resolution scaled up
-const int WINDOW_WIDTH = 256 * 3;   // 768
-const int WINDOW_HEIGHT = 192 * 3;  // 576
-const int TI_WIDTH = 256;
-const int TI_HEIGHT = 192;
+const int WINDOW_WIDTH = TI_WIDTH * 3;   // 768  
+const int WINDOW_HEIGHT = TI_HEIGHT * 3;  // 576
 
 // SDL globals
 SDL_Window* window = nullptr;
@@ -118,8 +117,13 @@ void draw_test_pattern() {
 }
 
 void render_frame() {
-    // Update our test pattern
-    draw_test_pattern();
+    // Get current time for emulator
+    auto current_time = std::chrono::high_resolution_clock::now();
+    uint32_t current_time_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        current_time.time_since_epoch()).count();
+    
+    // Let the TI-99/4A emulator render to our framebuffer
+    ti99_render(current_time_ms, framebuffer, TI_WIDTH, TI_HEIGHT);
     
     // Update texture with our framebuffer
     void* pixels;
@@ -151,6 +155,11 @@ int main(int argc, char* argv[]) {
     printf("Window size: %dx%d\n", WINDOW_WIDTH, WINDOW_HEIGHT);
     printf("Framebuffer size: %dx%d\n", TI_WIDTH, TI_HEIGHT);
     
+    // Initialize the TI-99/4A emulator
+    printf("Initializing TI-99/4A emulator...\n");
+    ti99_init();
+    printf("TI-99/4A emulator initialized\n");
+    
     // Main loop
     bool running = true;
     SDL_Event event;
@@ -175,7 +184,12 @@ int main(int argc, char* argv[]) {
                 case SDL_KEYDOWN:
                     if (event.key.keysym.sym == SDLK_ESCAPE) {
                         running = false;
+                    } else {
+                        ti99_key_pressed(event.key.keysym.sym);
                     }
+                    break;
+                case SDL_KEYUP:
+                    ti99_key_released(event.key.keysym.sym);
                     break;
             }
         }
@@ -184,8 +198,11 @@ int main(int argc, char* argv[]) {
         if (delta_time >= frame_delay) {
             frame_counter++;
             
-            // This is where we'll call your emulator's update() function
-            // update(current_time_in_ms);
+            // Update the TI-99/4A emulator
+            uint32_t current_time_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                current_time.time_since_epoch()).count();
+            
+            ti99_update(current_time_ms);
             
             render_frame();
             

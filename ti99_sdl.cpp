@@ -1,0 +1,316 @@
+// ti99_sdl.cpp - TI-99/4A emulator adapted for SDL
+// Removes 32blit dependencies and simplifies rendering
+
+#include "ti99_sdl.hpp"
+#include <string>
+#include <cstdio>
+#include <chrono>
+
+// Provide timing functions that were originally from 32blit
+uint32_t now_us() {
+    auto now = std::chrono::high_resolution_clock::now();
+    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(
+        now.time_since_epoch()).count();
+    return static_cast<uint32_t>(duration);
+}
+
+uint32_t us_diff(uint32_t start, uint32_t end) {
+    return end - start;
+}
+
+// Now include sys.hpp after defining the timing functions
+#include "sys.hpp"
+
+// Include external ROM data
+extern "C" {
+    extern const unsigned char rom994a_data[];
+    extern const unsigned char grom994a_data[];
+    extern const unsigned char rominvaders_data[];
+    extern const unsigned char grominvaders_data[];
+}
+
+// Global screen object
+ScreenSDL screen;
+
+// TI Font data
+uint8_t ti_font_data[96][8];
+static uint8_t ti_font_width[96] = {
+  8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 
+  8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+  8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+  8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+  8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+  8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8
+};
+
+#define TI_CPU_CLK (3000000)
+
+// Our 256*192 framebuffer of 4 bits per pixels TMS9918 pixels.
+uint8_t ti_rendered[TI_WIDTH/2*TI_HEIGHT];
+uint8_t full_screen_color = 0;
+bool fill_full_screen = true;
+bool debug_show_pixel = false;
+
+uint32_t time_cpu = 0;      // time taken by CPU cycles between TMS9918 scanlines through the screen
+FILE *debug_log = nullptr;
+uint32_t bench_result = 0;
+
+template<class X> struct averager_t {
+    X values[16];
+    int index;
+    averager_t() {
+        for(int i=0; i<16; i++)
+            values[i] = 0;
+        index = 0;
+    }
+    void new_value(X v) {
+        values[index] = v;
+        index = (index + 1) & 15;
+    }
+    X average() {
+        X sum = 0 ;
+        for(int i=0; i<16; i++)
+            sum += values[i];
+        return sum / 16;
+    }
+};
+
+cpu_t cpu;
+
+void show_pixel_RGB(uint8_t *p) {
+#ifdef DEBUG_PRINT      
+    printf("RGB=(%d,%d,%d)\n", p[0], p[1], p[2]);
+#endif
+}
+
+uint8_t vdp_framebuf[16*1024];
+
+uint32_t last_render_second=0; // timestamp of last full second
+uint32_t last_render_cycles=0; // cycles at last time stamp
+int      kHz = 3000;    // last computed kilohertz
+float    fps = 10.0f;   // last computed fps
+float    vdp_draws = 0;
+uint32_t last_render_frames=0;
+uint32_t render_frames=0;
+uint32_t last_update_time = 0;
+uint32_t last_drawn_frames = 0;
+
+// Screen implementation
+void ScreenSDL::clear() {
+    if (data) {
+        for (int i = 0; i < width * height; i++) {
+            data[i] = 0xFF000000; // Black with full alpha
+        }
+    }
+}
+
+void ScreenSDL::set_pixel(int x, int y, uint32_t color) {
+    if (data && x >= 0 && x < width && y >= 0 && y < height) {
+        data[y * row_stride + x] = color;
+    }
+}
+
+void ScreenSDL::rectangle(const Rect& rect) {
+    uint32_t color = pen.to_rgba();
+    for (int y = rect.y; y < rect.y + rect.h && y < height; y++) {
+        for (int x = rect.x; x < rect.x + rect.w && x < width; x++) {
+            if (x >= 0 && y >= 0) {
+                set_pixel(x, y, color);
+            }
+        }
+    }
+}
+
+void ScreenSDL::pixel(const Point& p) {
+    set_pixel(p.x, p.y, pen.to_rgba());
+}
+
+void ScreenSDL::text(const std::string& str, const Point& pos) {
+    // Simple 8x8 bitmap font rendering - very basic implementation
+    // For now, just draw white pixels for each character position
+    uint32_t color = pen.to_rgba();
+    int x = pos.x;
+    int y = pos.y;
+    
+    for (char c : str) {
+        if (c >= 32 && c < 128) {
+            // Very simple character rendering - just a rectangle for now
+            // In a full implementation, you'd use the ti_font_data
+            for (int dy = 0; dy < 8; dy++) {
+                for (int dx = 0; dx < 6; dx++) {
+                    if (dx == 0 || dx == 5 || dy == 0 || dy == 7) {
+                        set_pixel(x + dx, y + dy, color);
+                    }
+                }
+            }
+        }
+        x += 8; // Character width
+        if (x >= width) break;
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////
+//
+// ti99_init()
+//
+// setup the emulator
+//
+void ti99_init() {
+    printf("About to enter cpu.reset()\n");
+    cpu.set_framebuffer(vdp_framebuf);
+    cpu.reset();
+    printf("Completed cpu.reset()\n");
+
+    last_render_second = 0;
+    last_render_cycles = 0;
+    last_render_frames = 0;
+    render_frames = 0;
+    last_update_time = 0;
+    last_drawn_frames = 0;
+
+    // Copy TI font data over from GROM.
+    for(int ch=0; ch<96; ch++) {
+        uint8_t *p = ti_font_data[ch];
+        // The original comment: The 32blit seems to store data vertically, i.e. exclamation mark is 0x2E and that's it.
+        // It also seems to be upside down, i.e. LSB is the topmost bit.
+        // Thus we need to here rotate the content.
+        for(int j=0; j<8; j++) {
+            uint8_t bits = 0;
+            // TI font data is only 7 pixel high.
+            for(int y=0; y<7; y++) {
+                bits |= grom994a_data[0x6B4+ch*7+(6-y)] & (1 << (7-j)) ? 0x80 >> y : 0; 
+            }
+            p[j] = bits;
+        }
+    }
+    // Make the TI font somewhat proportional.
+    ti_font_width[0] = 3;   // Space is 3 pixels
+    ti_font_width[':'-32] = 4;  // Colon is 4 pixels
+    for(int i='0'; i<= '9'; i++)        // Make numbers 6 pixels wide
+        ti_font_width[i-32] = 6;
+    for(int i='A'; i<= 'Z'; i++) {   // Make A to Z 6 pixels wide
+        ti_font_width[i-32] = 6;
+        ti_font_width[i-32+'a'-'A'] = 6;
+    }
+
+#ifdef VERIFY
+    printf("About to enter tursi_cpu.reset()\n");   
+    tursi_cpu.reset();
+    printf("Completed tursi_cpu.reset()\n");
+#endif
+}
+
+///////////////////////////////////////////////////////////////////////////
+//
+// ti99_render(time, framebuffer, width, height)
+//
+// This function is called to perform rendering of the game. time is the 
+// amount of milliseconds elapsed since the start of your game
+//
+void ti99_render(uint32_t time, uint32_t* framebuffer, int width, int height) {
+    render_frames++;
+
+    // Set up our screen object
+    screen.init(framebuffer, width, height);
+    
+    // Clear screen
+    screen.clear();
+
+    // Draw status bar at top
+    screen.pen = Color(255, 255, 255); // White
+    screen.rectangle(Rect(0, 0, width, 14));
+    
+    screen.pen = Color(0, 0, 0); // Black text
+    char s[50];
+    snprintf(s, sizeof(s), "TI-99/4A %04X %s", cpu.get_pc(), cpu.is_stuck() ? "STUCK" : "");
+    screen.text(s, Point(5, 4));
+    
+    snprintf(s, sizeof(s), "FPS: %d", (int)(fps + 0.5f));
+    screen.text(s, Point(200, 4));
+
+    if(fill_full_screen) {
+        // Fill the main display area with one of TI's colors
+        // Using simplified color lookup for now
+        uint8_t ti_color = full_screen_color & 0xF;
+        uint8_t r = (ti_color & 0x4) ? 255 : 0;
+        uint8_t g = (ti_color & 0x2) ? 255 : 0;
+        uint8_t b = (ti_color & 0x1) ? 255 : 0;
+        
+        screen.pen = Color(r, g, b);
+        screen.rectangle(Rect(0, 15, TI_WIDTH, TI_HEIGHT));
+        
+        screen.pen = (r || g || b) ? Color(0,0,0) : Color(255,255,255);
+        snprintf(s, sizeof(s), "color %d", full_screen_color);
+        screen.text(s, Point(5, 20));
+    } else {
+        // Render the actual TI-99/4A display using the TMS9918 renderer
+        // Set up the TMS9918 screen parameters for SDL
+        cpu.tms9918.screen.bounds.w = width;
+        cpu.tms9918.screen.data = (uint8_t*)framebuffer;
+        cpu.tms9918.screen.row_stride = width * 4; // 4 bytes per pixel (RGBA)
+        cpu.tms9918.screen.format = tms9918_t::screen_t::RGB; // Use RGB format
+        
+        uint32_t t = cpu.tms9918.render(ti_rendered, 15);
+        if(debug_show_pixel) {
+            debug_show_pixel = false;
+            show_pixel_RGB((uint8_t*)framebuffer + width * 40 * 4);
+            show_pixel_RGB((uint8_t*)framebuffer + width * 40 * 4 + 12);
+        }
+        vdp_draws = t;
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////
+//
+// ti99_update(time)
+//
+// This is called to update the state of your game
+//
+void ti99_update(uint32_t time) {
+    if(last_update_time == 0) {
+        last_update_time = time;
+        return;
+    }
+    
+    uint32_t time_since_last_update = time - last_update_time;
+    last_update_time = time;
+    
+    // CPU timing calculation
+    uint32_t cycles_this_frame = TI_CPU_CLK * time_since_last_update / 1000;
+    
+    // Update statistics
+    if (time > last_render_second + 1000) {
+        uint32_t cycles_last_second = cpu.get_cycles() - last_render_cycles;
+        kHz = cycles_last_second / 1000;
+        fps = (render_frames - last_render_frames) * 1000.0f / (time - last_render_second);
+        
+        last_render_second = time;
+        last_render_cycles = cpu.get_cycles();
+        last_render_frames = render_frames;
+    }
+    
+    // Run CPU cycles
+    if (!cpu.is_stuck()) {
+        fill_full_screen = false;  // Enable actual display rendering
+        cpu.run_cpu(cycles_this_frame, ti_rendered, false);
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////
+//
+// Key handling functions
+//
+void ti99_key_pressed(int key) {
+    // TODO: Map SDL keys to TI-99/4A keyboard
+    // For now, implement basic controls
+    switch(key) {
+        // Add key mappings here
+    }
+}
+
+void ti99_key_released(int key) {
+    // TODO: Handle key release
+    switch(key) {
+        // Add key mappings here  
+    }
+}

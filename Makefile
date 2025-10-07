@@ -18,10 +18,8 @@ INCLUDES = -I.
 TARGET = ti99-emulator
 
 # Source files
-CXX_SOURCES = main.cpp
-# When ready to integrate emulator:
-# CXX_SOURCES = main.cpp ti99.cpp tms9900.cpp tms9918.cpp sys.cpp
-# C_SOURCES = 994arom.c 994agrom.c invadersrom.c invadersgrom.c multicolorrom.c
+CXX_SOURCES = main.cpp ti99_sdl.cpp tms9900.cpp tms9918.cpp sys.cpp
+C_SOURCES = 994arom.c 994agrom.c invadersrom.c invadersgrom.c multicolorrom.c
 
 # Object files
 CXX_OBJECTS = $(CXX_SOURCES:.cpp=.o)
@@ -56,10 +54,16 @@ install-deps:
 run: $(TARGET)
 	./$(TARGET)
 
-# Debug version
-debug: CXXFLAGS += -DDEBUG -O0
-debug: CFLAGS += -DDEBUG -O0
-debug: $(TARGET)
+# Debug version with no optimization and more debug symbols
+debug: CXXFLAGS = -std=c++11 -Wall -O0 -g3 -DDEBUG
+debug: CFLAGS = -Wall -O0 -g3 -DDEBUG
+debug: clean $(TARGET)
+
+# Debug with Address Sanitizer (for memory debugging)
+debug-asan: CXXFLAGS = -std=c++11 -Wall -O0 -g3 -DDEBUG -fsanitize=address
+debug-asan: CFLAGS = -Wall -O0 -g3 -DDEBUG -fsanitize=address
+debug-asan: SDL_LIBS += -fsanitize=address
+debug-asan: clean $(TARGET)
 
 # Print configuration
 info:
