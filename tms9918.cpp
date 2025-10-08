@@ -2,6 +2,15 @@
 
 #include "tms9918.hpp"
 #include <stdint.h>
+#include <cstdio>  // for printf
+
+// Include TI dimensions
+#ifndef TI_WIDTH
+#define TI_WIDTH 256
+#endif
+#ifndef TI_HEIGHT
+#define TI_HEIGHT 192
+#endif
 
 // Forward declarations for timing functions
 uint32_t now_us();
@@ -159,11 +168,16 @@ void tms9918_t::scanline(uint8_t *fp, int y) {
 
         // Pump pixels.
         uint8_t *p = fp + (y << 7) + (x*cell_width >> 1);            
-#ifdef DEBUG_PRINT            
-        if((unsigned long)(p - ti_rendered) > sizeof(ti_rendered)) {
-            printf("overflow %ld y=%d\n", p-ti_rendered, y);
+        
+        // Always do bounds checking to prevent buffer overflow
+        size_t offset = p - fp;
+        size_t bytes_to_write = (cell_width == 8) ? 4 : 3;
+        if (offset + bytes_to_write > (TI_WIDTH/2 * TI_HEIGHT)) {
+            printf("BUFFER OVERFLOW: offset=%zu, bytes_to_write=%zu, buffer_size=%d, y=%d, x=%d\n", 
+                   offset, bytes_to_write, TI_WIDTH/2 * TI_HEIGHT, y, x);
+            continue; // Skip this write to prevent corruption
         }
-#endif          
+        
         if(cell_width == 8) {
             p[0] = ((pattern & 0x80 ? color1 : color0) << 4) | (pattern & 0x40 ? color1 : color0);
             p[1] = ((pattern & 0x20 ? color1 : color0) << 4) | (pattern & 0x10 ? color1 : color0);

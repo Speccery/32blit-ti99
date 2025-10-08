@@ -5,7 +5,7 @@
 #include <string>
 #include <cstdio>
 #include <chrono>
-#include <cstring>  // for memset
+#include <cstring>  // for memset, memcpy, memcmp
 #include <SDL2/SDL.h> // for SDL key constants
 
 // Provide timing functions that were originally from 32blit
@@ -34,16 +34,29 @@ extern "C" {
 // Global screen object
 ScreenSDL screen;
 
-// TI Font data
-uint8_t ti_font_data[96][8];
-static uint8_t ti_font_width[96] = {
-  8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 
-  8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
-  8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
-  8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
-  8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
-  8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8
+// TI Font data with canary values for corruption detection - packed in a single struct
+struct FontDataWithCanaries {
+    uint32_t start_canary;
+    uint8_t font_data[96][8];
+    uint32_t middle_canary;
+    uint8_t font_width[96];
+    uint32_t end_canary;
+} font_storage = {
+    0xDEADBEEF,  // start_canary
+    {},          // font_data (will be initialized later)
+    0xCAFEBABE,  // middle_canary  
+    {8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 
+     8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+     8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+     8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+     8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+     8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8},  // font_width
+    0xBEEFCAFE   // end_canary
 };
+
+// Aliases for backward compatibility
+uint8_t (&ti_font_data)[96][8] = font_storage.font_data;
+uint8_t (&ti_font_width)[96] = font_storage.font_width;
 
 #define TI_CPU_CLK (3000000)
 
@@ -78,6 +91,61 @@ template<class X> struct averager_t {
 };
 
 cpu_t cpu;
+
+// Function to check for font data corruption
+void check_font_corruption() {
+    static int check_count = 0;
+    check_count++;
+    
+    printf("=== CORRUPTION CHECK #%d ===\n", check_count);
+    
+    if (font_storage.start_canary != 0xDEADBEEF) {
+        printf("*** CORRUPTION DETECTED: start_canary corrupted! Expected 0xDEADBEEF, got 0x%08X ***\n", 
+               font_storage.start_canary);
+    }
+    if (font_storage.middle_canary != 0xCAFEBABE) {
+        printf("*** CORRUPTION DETECTED: middle_canary corrupted! Expected 0xCAFEBABE, got 0x%08X ***\n", 
+               font_storage.middle_canary);
+    }
+    if (font_storage.end_canary != 0xBEEFCAFE) {
+        printf("*** CORRUPTION DETECTED: end_canary corrupted! Expected 0xBEEFCAFE, got 0x%08X ***\n", 
+               font_storage.end_canary);
+    }
+    
+    // Check first few characters of font data for obvious corruption
+    static uint8_t first_char_backup[8] = {0};
+    static bool first_run = true;
+    
+    if (first_run) {
+        memcpy(first_char_backup, ti_font_data[0], 8);
+        first_run = false;
+        printf("Font data backup: %02X %02X %02X %02X %02X %02X %02X %02X\n", 
+               first_char_backup[0], first_char_backup[1], first_char_backup[2], first_char_backup[3],
+               first_char_backup[4], first_char_backup[5], first_char_backup[6], first_char_backup[7]);
+    } else {
+        if (memcmp(first_char_backup, ti_font_data[0], 8) != 0) {
+            printf("*** CORRUPTION DETECTED: First character font data changed! ***\n");
+            printf("Original: %02X %02X %02X %02X %02X %02X %02X %02X\n", 
+                   first_char_backup[0], first_char_backup[1], first_char_backup[2], first_char_backup[3],
+                   first_char_backup[4], first_char_backup[5], first_char_backup[6], first_char_backup[7]);
+            printf("Current:  %02X %02X %02X %02X %02X %02X %02X %02X\n", 
+                   ti_font_data[0][0], ti_font_data[0][1], ti_font_data[0][2], ti_font_data[0][3],
+                   ti_font_data[0][4], ti_font_data[0][5], ti_font_data[0][6], ti_font_data[0][7]);
+        } else {
+            printf("Font data still intact\n");
+        }
+    }
+    
+    // Show memory layout for debugging
+    printf("Memory layout: font_storage @ %p\n", &font_storage);
+    printf("  start_canary @ %p = 0x%08X\n", &font_storage.start_canary, font_storage.start_canary);
+    printf("  font_data @ %p\n", &font_storage.font_data);
+    printf("  middle_canary @ %p = 0x%08X\n", &font_storage.middle_canary, font_storage.middle_canary);
+    printf("  font_width @ %p\n", &font_storage.font_width);
+    printf("  end_canary @ %p = 0x%08X\n", &font_storage.end_canary, font_storage.end_canary);
+    
+    printf("=== END CHECK #%d ===\n", check_count);
+}
 
 void show_pixel_RGB(uint8_t *p) {
 #ifdef DEBUG_PRINT      
@@ -132,7 +200,7 @@ void ScreenSDL::text(const std::string& str, const Point& pos) {
     uint32_t color = pen.to_rgba();
     int x = pos.x;
     int y = pos.y;
-    
+
     for (char c : str) {
         if (c >= 32 && c < 128) {
             // Get font data for this character (offset by 32 for printable chars)
@@ -234,6 +302,11 @@ void ti99_init() {
 //
 void ti99_render(uint32_t time, uint32_t* framebuffer, int width, int height) {
     render_frames++;
+
+    // Occasional font corruption check (much less frequent now)
+    if (render_frames % 100 == 0) {
+        check_font_corruption();
+    }
 
     // Set up our screen object
     screen.init(framebuffer, width, height);
