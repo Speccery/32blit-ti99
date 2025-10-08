@@ -112,27 +112,37 @@ void check_font_corruption() {
                font_storage.end_canary);
     }
     
-    // Check first few characters of font data for obvious corruption
-    static uint8_t first_char_backup[8] = {0};
+    // Check entire font data array for corruption
+    static uint8_t font_data_backup[96][8];
     static bool first_run = true;
     
     if (first_run) {
-        memcpy(first_char_backup, ti_font_data[0], 8);
+        memcpy(font_data_backup, ti_font_data, sizeof(ti_font_data));
         first_run = false;
-        printf("Font data backup: %02X %02X %02X %02X %02X %02X %02X %02X\n", 
-               first_char_backup[0], first_char_backup[1], first_char_backup[2], first_char_backup[3],
-               first_char_backup[4], first_char_backup[5], first_char_backup[6], first_char_backup[7]);
+        printf("Full font data backup created (%d bytes)\n", (int)sizeof(ti_font_data));
+        printf("First char: %02X %02X %02X %02X %02X %02X %02X %02X\n", 
+               font_data_backup[0][0], font_data_backup[0][1], font_data_backup[0][2], font_data_backup[0][3],
+               font_data_backup[0][4], font_data_backup[0][5], font_data_backup[0][6], font_data_backup[0][7]);
     } else {
-        if (memcmp(first_char_backup, ti_font_data[0], 8) != 0) {
-            printf("*** CORRUPTION DETECTED: First character font data changed! ***\n");
-            printf("Original: %02X %02X %02X %02X %02X %02X %02X %02X\n", 
-                   first_char_backup[0], first_char_backup[1], first_char_backup[2], first_char_backup[3],
-                   first_char_backup[4], first_char_backup[5], first_char_backup[6], first_char_backup[7]);
-            printf("Current:  %02X %02X %02X %02X %02X %02X %02X %02X\n", 
-                   ti_font_data[0][0], ti_font_data[0][1], ti_font_data[0][2], ti_font_data[0][3],
-                   ti_font_data[0][4], ti_font_data[0][5], ti_font_data[0][6], ti_font_data[0][7]);
-        } else {
-            printf("Font data still intact\n");
+        // Check if any part of the font data has been corrupted
+        bool corruption_found = false;
+        for (int ch = 0; ch < 96; ch++) {
+            if (memcmp(font_data_backup[ch], ti_font_data[ch], 8) != 0) {
+                if (!corruption_found) {
+                    printf("*** CORRUPTION DETECTED: Font data has changed! ***\n");
+                    corruption_found = true;
+                }
+                printf("Character %d (ASCII %d '%c') corrupted:\n", ch, ch+32, (ch+32 >= 32 && ch+32 < 127) ? ch+32 : '?');
+                printf("  Original: %02X %02X %02X %02X %02X %02X %02X %02X\n", 
+                       font_data_backup[ch][0], font_data_backup[ch][1], font_data_backup[ch][2], font_data_backup[ch][3],
+                       font_data_backup[ch][4], font_data_backup[ch][5], font_data_backup[ch][6], font_data_backup[ch][7]);
+                printf("  Current:  %02X %02X %02X %02X %02X %02X %02X %02X\n", 
+                       ti_font_data[ch][0], ti_font_data[ch][1], ti_font_data[ch][2], ti_font_data[ch][3],
+                       ti_font_data[ch][4], ti_font_data[ch][5], ti_font_data[ch][6], ti_font_data[ch][7]);
+            }
+        }
+        if (!corruption_found) {
+            printf("Complete font data still intact (%d characters checked)\n", 96);
         }
     }
     
@@ -264,17 +274,12 @@ void ti99_init() {
     // Copy TI font data over from GROM.
     for(int ch=0; ch<96; ch++) {
         uint8_t *p = ti_font_data[ch];
-        // The original comment: The 32blit seems to store data vertically, i.e. exclamation mark is 0x2E and that's it.
-        // It also seems to be upside down, i.e. LSB is the topmost bit.
-        // Thus we need to here rotate the content.
-        for(int j=0; j<8; j++) {
-            uint8_t bits = 0;
-            // TI font data is only 7 pixel high.
-            for(int y=0; y<7; y++) {
-                bits |= grom994a_data[0x6B4+ch*7+(6-y)] & (1 << (7-j)) ? 0x80 >> y : 0; 
-            }
-            p[j] = bits;
+        // For SDL, we use the normal horizontal bitmap layout (no rotation needed)
+        // TI font data is 7 pixels high, we copy it directly
+        for(int y=0; y<7; y++) {
+            p[y] = grom994a_data[0x6B4+ch*7+y];
         }
+        p[7] = 0; // Clear the 8th row since TI fonts are only 7 pixels high
     }
     // Make the TI font somewhat proportional.
     ti_font_width[0] = 3;   // Space is 3 pixels
@@ -303,8 +308,8 @@ void ti99_init() {
 void ti99_render(uint32_t time, uint32_t* framebuffer, int width, int height) {
     render_frames++;
 
-    // Occasional font corruption check (much less frequent now)
-    if (render_frames % 100 == 0) {
+    // Check for font corruption more frequently to catch issues faster
+    if (render_frames % 20 == 0) {
         check_font_corruption();
     }
 
@@ -314,9 +319,9 @@ void ti99_render(uint32_t time, uint32_t* framebuffer, int width, int height) {
     // Clear screen
     screen.clear();
 
-    // Draw status bar at top
+    // Draw status bar at top (15 pixels high to avoid gaps)
     screen.pen = Color(255, 255, 255); // White
-    screen.rectangle(Rect(0, 0, width, 14));
+    screen.rectangle(Rect(0, 0, width, 15));
     
     screen.pen = Color(0, 0, 0); // Black text
     char s[50];
@@ -342,7 +347,7 @@ void ti99_render(uint32_t time, uint32_t* framebuffer, int width, int height) {
         screen.text(s, Point(5, 20));
     } else {
         // Render the actual TI-99/4A display using the TMS9918 renderer
-        // Set up the TMS9918 screen parameters for SDL
+        // Set up the TMS9918 screen parameters for SDL with proper offset
         cpu.tms9918.screen.bounds.w = width;
         cpu.tms9918.screen.data = (uint8_t*)framebuffer;
         cpu.tms9918.screen.row_stride = width * 4; // 4 bytes per pixel (RGBA)
