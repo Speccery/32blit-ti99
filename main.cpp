@@ -19,7 +19,7 @@ SDL_Renderer* renderer = nullptr;
 SDL_Texture* framebuffer_texture = nullptr;
 
 // Simple test framebuffer (will be replaced with emulator output later)
-uint32_t framebuffer[TI_WIDTH * TI_HEIGHT];
+uint32_t framebuffer[320 * 240];  // 320x240 to provide border area
 
 // Simple counter for testing
 static uint32_t frame_counter = 0;
@@ -46,11 +46,11 @@ bool init_sdl() {
         return false;
     }
 
-    // Create texture for our framebuffer
+    // Create texture for our framebuffer - use 320x240 to provide border area
     framebuffer_texture = SDL_CreateTexture(renderer,
                                            SDL_PIXELFORMAT_ARGB8888,
                                            SDL_TEXTUREACCESS_STREAMING,
-                                           TI_WIDTH, TI_HEIGHT);
+                                           320, 240);
     
     if (!framebuffer_texture) {
         printf("Texture could not be created! SDL_Error: %s\n", SDL_GetError());
@@ -76,20 +76,20 @@ void cleanup_sdl() {
 // Simple test pattern - draws a moving line and displays frame counter
 void draw_test_pattern() {
     // Clear to dark blue
-    for (int i = 0; i < TI_WIDTH * TI_HEIGHT; i++) {
+    for (int i = 0; i < 320 * 240; i++) {
         framebuffer[i] = 0xFF001133;  // ARGB: Alpha=255, R=0, G=17, B=51
     }
     
     // Draw a moving vertical line
-    int line_x = (frame_counter / 2) % TI_WIDTH;
-    for (int y = 0; y < TI_HEIGHT; y++) {
-        framebuffer[y * TI_WIDTH + line_x] = 0xFF00FF00;  // Bright green line
+    int line_x = (frame_counter / 2) % 320;
+    for (int y = 0; y < 240; y++) {
+        framebuffer[y * 320 + line_x] = 0xFF00FF00;  // Bright green line
     }
     
     // Draw a horizontal line showing frame counter position
-    int line_y = (frame_counter / 4) % TI_HEIGHT;
-    for (int x = 0; x < TI_WIDTH; x++) {
-        framebuffer[line_y * TI_WIDTH + x] = 0xFFFF0000;  // Red line
+    int line_y = (frame_counter / 4) % 240;
+    for (int x = 0; x < 320; x++) {
+        framebuffer[line_y * 320 + x] = 0xFFFF0000;  // Red line
     }
     
     // Draw some "digits" to show counter (very basic)
@@ -107,8 +107,8 @@ void draw_test_pattern() {
                 if ((digit > 0 && dx == 0) || (digit > 5 && dx == 4)) {
                     int px = digit_x + digit_pos * 8 + dx;
                     int py = digit_y + dy;
-                    if (px < TI_WIDTH && py < TI_HEIGHT) {
-                        framebuffer[py * TI_WIDTH + px] = 0xFFFFFFFF; // White
+                    if (px < 320 && py < 240) {
+                        framebuffer[py * 320 + px] = 0xFFFFFFFF; // White
                     }
                 }
             }
@@ -123,13 +123,13 @@ void render_frame() {
         current_time.time_since_epoch()).count();
     
     // Let the TI-99/4A emulator render to our framebuffer
-    ti99_render(current_time_ms, framebuffer, TI_WIDTH, TI_HEIGHT);
+    ti99_render(current_time_ms, framebuffer, 320, 240);
     
     // Update texture with our framebuffer
     void* pixels;
     int pitch;
     SDL_LockTexture(framebuffer_texture, nullptr, &pixels, &pitch);
-    memcpy(pixels, framebuffer, TI_WIDTH * TI_HEIGHT * sizeof(uint32_t));
+    memcpy(pixels, framebuffer, 320 * 240 * sizeof(uint32_t));
     SDL_UnlockTexture(framebuffer_texture);
     
     // Clear renderer
