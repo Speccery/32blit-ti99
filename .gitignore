@@ -34,3 +34,4 @@ build-2025
 # SDL version build artifacts
 ti99-emulator
 *.o
+.vscode/launch-backup.json

@@ -5,6 +5,8 @@
 #include <string>
 #include <cstdio>
 #include <chrono>
+#include <cstring>  // for memset
+#include <SDL2/SDL.h> // for SDL key constants
 
 // Provide timing functions that were originally from 32blit
 uint32_t now_us() {
@@ -180,6 +182,10 @@ void ti99_init() {
     cpu.reset();
     printf("Completed cpu.reset()\n");
 
+    // Initialize keyboard matrix - TI-99/4A uses 0xFF for "no keys pressed"
+    memset(cpu.keyboard, 0xFF, sizeof(cpu.keyboard));
+    printf("Initialized keyboard matrix to 0xFF (no keys pressed)\n");
+
     last_render_second = 0;
     last_render_cycles = 0;
     last_render_frames = 0;
@@ -332,16 +338,57 @@ void ti99_update(uint32_t time) {
 // Key handling functions
 //
 void ti99_key_pressed(int key) {
-    // TODO: Map SDL keys to TI-99/4A keyboard
-    // For now, implement basic controls
+    // Map SDL keys to TI-99/4A keyboard matrix
+    // TI-99/4A keyboard matrix: 0xFF = not pressed, clear bit = pressed
     switch(key) {
-        // Add key mappings here
+        case SDLK_SPACE:
+            cpu.keyboard[7] &= ~(1 << 0);  // Space bar
+            printf("Space pressed\n");
+            break;
+        case SDLK_RETURN:
+            cpu.keyboard[6] &= ~(1 << 0);  // Enter key  
+            printf("Enter pressed\n");
+            break;
+        case SDLK_1:
+            cpu.keyboard[5] &= ~(1 << 4);  // '1' key
+            printf("1 pressed\n");
+            break;
+        case SDLK_2:
+            cpu.keyboard[1] &= ~(1 << 4);  // '2' key
+            printf("2 pressed\n");
+            break;
+        // For now, treat any other key as "any key" to get past startup screen
+        default:
+            // Map most keys to space for "press any key" functionality
+            cpu.keyboard[7] &= ~(1 << 0);  // Space bar
+            printf("Any key (%d) pressed - mapped to space\n", key);
+            break;
     }
 }
 
 void ti99_key_released(int key) {
-    // TODO: Handle key release
+    // Handle key release - set bit back to 1 (not pressed)
     switch(key) {
-        // Add key mappings here  
+        case SDLK_SPACE:
+            cpu.keyboard[7] |= (1 << 0);   // Space bar released
+            printf("Space released\n");
+            break;
+        case SDLK_RETURN:
+            cpu.keyboard[6] |= (1 << 0);   // Enter key released
+            printf("Enter released\n");
+            break;
+        case SDLK_1:
+            cpu.keyboard[5] |= (1 << 4);   // '1' key released
+            printf("1 released\n");
+            break;
+        case SDLK_2:
+            cpu.keyboard[1] |= (1 << 4);   // '2' key released
+            printf("2 released\n");
+            break;
+        default:
+            // Release space for "any key" functionality
+            cpu.keyboard[7] |= (1 << 0);   // Space bar released
+            printf("Any key (%d) released - unmapped from space\n", key);
+            break;
     }
 }
