@@ -34,38 +34,21 @@ extern "C" {
 // Global screen object
 ScreenSDL screen;
 
-// TI Font data with canary values for corruption detection - packed in a single struct
-struct FontDataWithCanaries {
-    uint32_t start_canary;
-    uint8_t font_data[96][8];
-    uint32_t middle_canary;
-    uint8_t font_width[96];
-    uint32_t end_canary;
-} font_storage = {
-    0xDEADBEEF,  // start_canary
-    {},          // font_data (will be initialized later)
-    0xCAFEBABE,  // middle_canary  
-    {8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 
-     8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
-     8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
-     8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
-     8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
-     8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8},  // font_width
-    0xBEEFCAFE   // end_canary
+// TI Font data - simple arrays
+uint8_t ti_font_data[96][8] = {};  // Will be initialized later
+uint8_t ti_font_width[96] = {
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8
 };
-
-// Aliases for backward compatibility
-uint8_t (&ti_font_data)[96][8] = font_storage.font_data;
-uint8_t (&ti_font_width)[96] = font_storage.font_width;
 
 #define TI_CPU_CLK (3000000)
 
 // Our 256*192 framebuffer of 4 bits per pixels TMS9918 pixels.
 uint8_t ti_rendered[TI_WIDTH/2*TI_HEIGHT];
-
-// Write breakpoint protection for ti_rendered
-static bool ti_rendered_write_protection_enabled = false;
-static uint8_t ti_rendered_backup[TI_WIDTH/2*TI_HEIGHT];
 
 // Frame saving functionality
 static bool save_frames = false;  // Disable frame saving for now
@@ -159,58 +142,10 @@ void save_frame_as_bmp(int frame_number) {
     printf("Saved frame %d as %s\n", frame_number, filename);
 }
 
-// Function to enable write protection on ti_rendered
-void enable_ti_rendered_protection() {
-    memcpy(ti_rendered_backup, ti_rendered, sizeof(ti_rendered));
-    ti_rendered_write_protection_enabled = true;
-    printf("*** TI_RENDERED WRITE PROTECTION ENABLED ***\n");
-    printf("Buffer protected at address %p, size %d bytes\n", ti_rendered, (int)sizeof(ti_rendered));
-}
-
-// Function to check for unauthorized writes to ti_rendered
-void check_ti_rendered_integrity() {
-    if (!ti_rendered_write_protection_enabled) return;
-    
-    static int corruption_count = 0;
-    
-    for (int i = 0; i < (int)sizeof(ti_rendered); i++) {
-        if (ti_rendered[i] != ti_rendered_backup[i]) {
-            corruption_count++;
-            printf("*** TI_RENDERED WRITE BREAKPOINT HIT ***\n");
-            printf("Unauthorized write detected at offset %d (address %p)\n", i, &ti_rendered[i]);
-            printf("Value changed from 0x%02X to 0x%02X\n", ti_rendered_backup[i], ti_rendered[i]);
-            printf("Line %d, X offset %d\n", i / 128, i % 128);
-            
-            // Show surrounding context
-            printf("Context (offset %d): ", i);
-            for (int j = -4; j <= 4; j++) {
-                int idx = i + j;
-                if (idx >= 0 && idx < (int)sizeof(ti_rendered)) {
-                    if (j == 0) printf("[%02X] ", ti_rendered[idx]);
-                    else printf("%02X ", ti_rendered[idx]);
-                }
-            }
-            printf("\n");
-            
-            // Update backup to avoid spam
-            ti_rendered_backup[i] = ti_rendered[i];
-            
-            // After 10 corruptions, disable to avoid spam
-            if (corruption_count >= 10) {
-                printf("*** Too many write breakpoints hit, disabling protection ***\n");
-                ti_rendered_write_protection_enabled = false;
-            }
-            
-            break; // Only report first corruption per check
-        }
-    }
-}
 uint8_t full_screen_color = 0;
 bool fill_full_screen = true;
-bool debug_show_pixel = false;
 
 uint32_t time_cpu = 0;      // time taken by CPU cycles between TMS9918 scanlines through the screen
-FILE *debug_log = nullptr;
 uint32_t bench_result = 0;
 
 template<class X> struct averager_t {
@@ -234,97 +169,6 @@ template<class X> struct averager_t {
 };
 
 cpu_t cpu;
-
-// Function to check for font data corruption
-void check_font_corruption() {
-    static int check_count = 0;
-    check_count++;
-    
-    printf("=== CORRUPTION CHECK #%d ===\n", check_count);
-    
-    if (font_storage.start_canary != 0xDEADBEEF) {
-        printf("*** CORRUPTION DETECTED: start_canary corrupted! Expected 0xDEADBEEF, got 0x%08X ***\n", 
-               font_storage.start_canary);
-    }
-    if (font_storage.middle_canary != 0xCAFEBABE) {
-        printf("*** CORRUPTION DETECTED: middle_canary corrupted! Expected 0xCAFEBABE, got 0x%08X ***\n", 
-               font_storage.middle_canary);
-    }
-    if (font_storage.end_canary != 0xBEEFCAFE) {
-        printf("*** CORRUPTION DETECTED: end_canary corrupted! Expected 0xBEEFCAFE, got 0x%08X ***\n", 
-               font_storage.end_canary);
-    }
-    
-    // Check entire font data array for corruption
-    static uint8_t font_data_backup[96][8];
-    static bool first_run = true;
-    
-    if (first_run) {
-        memcpy(font_data_backup, ti_font_data, sizeof(ti_font_data));
-        first_run = false;
-        printf("Full font data backup created (%d bytes)\n", (int)sizeof(ti_font_data));
-        printf("First char: %02X %02X %02X %02X %02X %02X %02X %02X\n", 
-               font_data_backup[0][0], font_data_backup[0][1], font_data_backup[0][2], font_data_backup[0][3],
-               font_data_backup[0][4], font_data_backup[0][5], font_data_backup[0][6], font_data_backup[0][7]);
-    } else {
-        // Check if any part of the font data has been corrupted
-        bool corruption_found = false;
-        for (int ch = 0; ch < 96; ch++) {
-            if (memcmp(font_data_backup[ch], ti_font_data[ch], 8) != 0) {
-                if (!corruption_found) {
-                    printf("*** CORRUPTION DETECTED: Font data has changed! ***\n");
-                    corruption_found = true;
-                }
-                printf("Character %d (ASCII %d '%c') corrupted:\n", ch, ch+32, (ch+32 >= 32 && ch+32 < 127) ? ch+32 : '?');
-                printf("  Original: %02X %02X %02X %02X %02X %02X %02X %02X\n", 
-                       font_data_backup[ch][0], font_data_backup[ch][1], font_data_backup[ch][2], font_data_backup[ch][3],
-                       font_data_backup[ch][4], font_data_backup[ch][5], font_data_backup[ch][6], font_data_backup[ch][7]);
-                printf("  Current:  %02X %02X %02X %02X %02X %02X %02X %02X\n", 
-                       ti_font_data[ch][0], ti_font_data[ch][1], ti_font_data[ch][2], ti_font_data[ch][3],
-                       ti_font_data[ch][4], ti_font_data[ch][5], ti_font_data[ch][6], ti_font_data[ch][7]);
-            }
-        }
-        if (!corruption_found) {
-            printf("Complete font data still intact (%d characters checked)\n", 96);
-        }
-    }
-    
-    // Show memory layout for debugging
-    printf("Memory layout: font_storage @ %p\n", &font_storage);
-    printf("  start_canary @ %p = 0x%08X\n", &font_storage.start_canary, font_storage.start_canary);
-    printf("  font_data @ %p\n", &font_storage.font_data);
-    printf("  middle_canary @ %p = 0x%08X\n", &font_storage.middle_canary, font_storage.middle_canary);
-    printf("  font_width @ %p\n", &font_storage.font_width);
-    printf("  end_canary @ %p = 0x%08X\n", &font_storage.end_canary, font_storage.end_canary);
-    
-    printf("=== END CHECK #%d ===\n", check_count);
-    
-    // Show memory layout of critical buffers
-    if (check_count == 1) {
-        printf("\n=== MEMORY LAYOUT ANALYSIS ===\n");
-        printf("ti_rendered buffer:  %p - %p (%d bytes)\n", 
-               ti_rendered, ti_rendered + sizeof(ti_rendered), (int)sizeof(ti_rendered));
-        printf("font_storage:        %p - %p (%d bytes)\n", 
-               &font_storage, ((char*)&font_storage) + sizeof(font_storage), (int)sizeof(font_storage));
-        
-        // Check for dangerous proximity between known buffers
-        uintptr_t ti_start = (uintptr_t)ti_rendered;
-        uintptr_t ti_end = ti_start + sizeof(ti_rendered);
-        uintptr_t font_start = (uintptr_t)&font_storage;
-        uintptr_t font_end = font_start + sizeof(font_storage);
-        
-        printf("\nProximity analysis:\n");
-        printf("ti_rendered to font_storage: %ld bytes\n", 
-               (long)(font_start > ti_end ? font_start - ti_end : ti_start - font_end));
-        printf("=== END MEMORY LAYOUT ===\n\n");
-    }
-}
-
-void show_pixel_RGB(uint8_t *p) {
-#ifdef DEBUG_PRINT      
-    printf("RGB=(%d,%d,%d)\n", p[0], p[1], p[2]);
-#endif
-}
 
 uint8_t vdp_framebuf[16*1024];
 
@@ -471,11 +315,6 @@ void ti99_init() {
 void ti99_render(uint32_t time, uint32_t* framebuffer, int width, int height) {
     render_frames++;
 
-    // Check for font corruption less frequently now that it's working
-    if (render_frames % 200 == 0) {
-        check_font_corruption();
-    }
-
     // Set up our screen object
     screen.init(framebuffer, width, height);
     
@@ -555,204 +394,11 @@ void ti99_render(uint32_t time, uint32_t* framebuffer, int width, int height) {
             }
         }
         
-        // Monitor VRAM writes to detect corruption source
-        static uint32_t last_vram_writes = 0;
-        static uint32_t last_vdp_writes = 0;
-        static bool initial_screen_drawn = false;
-        static uint32_t frames_since_init = 0;
-        
-        frames_since_init++;
-        
-        // Consider initial screen drawn after 60 frames (1 second at 60fps)
-        if (frames_since_init > 60) {
-            initial_screen_drawn = true;
-        }
-        
-        if (initial_screen_drawn) {
-            uint32_t current_vram_writes = cpu.tms9918.vram_writes;
-            uint32_t current_vdp_writes = cpu.tms9918.vdp_writes;
-            
-            if (current_vram_writes > last_vram_writes || current_vdp_writes > last_vdp_writes) {
-                printf("VRAM Activity (frame %d): VRAM writes +%d (total %d), VDP writes +%d (total %d)\n",
-                       render_frames,
-                       current_vram_writes - last_vram_writes, current_vram_writes,
-                       current_vdp_writes - last_vdp_writes, current_vdp_writes);
-                       
-                // Also show current VRAM address being accessed
-                printf("  Current VRAM addr: 0x%04X\n", cpu.tms9918.vram_addr);
-                
-                last_vram_writes = current_vram_writes;
-                last_vdp_writes = current_vdp_writes;
-            }
-        } else {
-            // Update counters during initialization without logging
-            last_vram_writes = cpu.tms9918.vram_writes;
-            last_vdp_writes = cpu.tms9918.vdp_writes;
-        }
-        
-        // Check ti_rendered BEFORE TMS9918 render call
-        static bool pre_render_corruption_logged = false;
-        if (render_frames >= 180 && !pre_render_corruption_logged) {
-            printf("=== PRE-RENDER CHECK (Frame %d) ===\n", render_frames);
-            printf("ti_rendered before TMS9918 render (line 100): ");
-            for (int x = 32; x < 42; x++) {
-                printf("%02X ", ti_rendered[100 * 128 + x]);
-            }
-            printf("\n");
-            pre_render_corruption_logged = true;
-        }
-        
         uint32_t t = cpu.tms9918.render(ti_rendered, 15);
-        
-        // Check ti_rendered AFTER TMS9918 render call
-        static bool post_render_corruption_logged = false;
-        if (render_frames >= 180 && !post_render_corruption_logged) {
-            printf("=== POST-RENDER CHECK (Frame %d) ===\n", render_frames);
-            printf("ti_rendered after TMS9918 render (line 100): ");
-            for (int x = 32; x < 42; x++) {
-                printf("%02X ", ti_rendered[100 * 128 + x]);
-            }
-            printf("\n");
-            post_render_corruption_logged = true;
-        }
-        
-        // Debug the TMS9918 rendering process when corruption is detected
-        if (render_frames >= 180 && render_frames % 30 == 0) {
-            printf("=== TMS9918 RENDER DEBUG (Frame %d) ===\n", render_frames);
-            printf("TMS9918 state:\n");
-            printf("  Mode: R0=0x%02X, R1=0x%02X\n", cpu.tms9918.regs[0], cpu.tms9918.regs[1]);
-            printf("  Name table: 0x%04X\n", (cpu.tms9918.regs[2] & 0xF) << 10);
-            printf("  Color table: 0x%04X\n", cpu.tms9918.regs[3] << 6);
-            printf("  Pattern table: 0x%04X\n", (cpu.tms9918.regs[4] & 7) << 11);
-            printf("  FG/BG colors: FG=%d, BG=%d\n", (cpu.tms9918.regs[7] >> 4) & 0xF, cpu.tms9918.regs[7] & 0xF);
-            
-            // Check if ti_rendered still has the corruption pattern
-            bool corruption_in_ti_rendered = false;
-            for (int y = 100; y < 110; y++) {
-                for (int x = 32; x < 48; x++) {
-                    uint8_t pixel_pair = ti_rendered[y * 128 + x];
-                    if (pixel_pair == 0xC0 || pixel_pair == 0xE0 || pixel_pair == 0x00 || pixel_pair == 0xFF) {
-                        corruption_in_ti_rendered = true;
-                        break;
-                    }
-                }
-                if (corruption_in_ti_rendered) break;
-            }
-            printf("  Corruption pattern in ti_rendered: %s\n", corruption_in_ti_rendered ? "YES" : "NO");
-            
-            // Sample a few bytes from the corrupted area
-            printf("  ti_rendered samples (line 100): ");
-            for (int x = 32; x < 42; x++) {
-                printf("%02X ", ti_rendered[100 * 128 + x]);
-            }
-            printf("\n");
-            printf("=== END TMS9918 DEBUG ===\n");
-        }
         
         // Save frame as BMP for analysis
         save_frame_as_bmp(render_frames);
         
-        // Enable write protection after initial setup (when screen shows "PRESS ANY KEY")
-        static bool protection_setup = false;
-        if (!protection_setup && render_frames > 5) {
-            printf("*** ENABLING WRITE PROTECTION AT FRAME %d ***\n", render_frames);
-            enable_ti_rendered_protection();
-            protection_setup = true;
-        } else if (!protection_setup && render_frames <= 5) {
-            printf("DEBUG: Frame %d, waiting to enable protection\n", render_frames);
-        }
-        
-        // Check for unauthorized writes to ti_rendered
-        if (ti_rendered_write_protection_enabled) {
-            check_ti_rendered_integrity();
-        }
-        
-        // Debug: When corruption is detected, also check if it's in ti_rendered or during RGBA conversion
-        static bool corruption_logged_this_frame = false;
-        corruption_logged_this_frame = false;
-        
-        // Detect corruption by checking for invalid patterns rather than color count
-        if (render_frames % 30 == 0) {  // Check every 30 frames
-            bool corruption_detected = false;
-            
-            // Check for the specific vertical stripe pattern seen in the screenshot
-            // Sample a few lines to look for alternating patterns that shouldn't exist
-            for (int y = 100; y < 110; y++) {  // Sample 10 lines in the middle
-                int pattern_changes = 0;
-                uint8_t last_pixel = 0xFF;
-                
-                // Check for excessive pattern changes in a single line (vertical stripes)
-                for (int x = 32; x < 96; x++) {  // 64-pixel sample
-                    uint8_t pixel_pair = ti_rendered[y * 128 + x];
-                    uint8_t pixel1 = (pixel_pair >> 4) & 0xF;
-                    uint8_t pixel2 = pixel_pair & 0xF;
-                    
-                    if (last_pixel != 0xFF) {
-                        if (pixel1 != last_pixel) pattern_changes++;
-                        if (pixel2 != pixel1) pattern_changes++;
-                    }
-                    last_pixel = pixel2;
-                }
-                
-                // If we see excessive pattern changes (>16 in 64 pixels), it's likely corruption
-                if (pattern_changes > 16) {
-                    printf("*** POTENTIAL CORRUPTION: Excessive pattern changes (%d) in line %d (frame %d) ***\n", 
-                           pattern_changes, y, render_frames);
-                    
-                    // Show the actual data causing the corruption
-                    printf("Raw ti_rendered data (line %d, bytes 32-47): ", y);
-                    for (int x = 32; x < 48; x++) {
-                        printf("%02X ", ti_rendered[y * 128 + x]);
-                    }
-                    printf("\n");
-                    
-                    corruption_detected = true;
-                    corruption_logged_this_frame = true;
-                    break;  // Don't spam, just report once per check
-                }
-            }
-            
-            // Also check for impossible color combinations per 8x8 cell
-            if (!corruption_detected) {
-                // Sample a few 8x8 character cells
-                for (int cell_y = 6; cell_y < 18; cell_y += 4) {  // Every 4th row of chars
-                    for (int cell_x = 4; cell_x < 28; cell_x += 8) {  // Every 8th column of chars
-                        int colors_in_cell[16] = {0};
-                        int unique_colors = 0;
-                        
-                        // Check one 8x8 character cell
-                        for (int py = 0; py < 8; py++) {
-                            for (int px = 0; px < 4; px++) {  // 4 bytes = 8 pixels
-                                int y = cell_y * 8 + py;
-                                int x = cell_x * 4 + px;
-                                if (y < 192 && x < 128) {
-                                    uint8_t pixel_pair = ti_rendered[y * 128 + x];
-                                    uint8_t c1 = (pixel_pair >> 4) & 0xF;
-                                    uint8_t c2 = pixel_pair & 0xF;
-                                    
-                                    if (colors_in_cell[c1] == 0) { colors_in_cell[c1] = 1; unique_colors++; }
-                                    if (colors_in_cell[c2] == 0) { colors_in_cell[c2] = 1; unique_colors++; }
-                                }
-                            }
-                        }
-                        
-                        // In text mode, each 8x8 cell should have at most 2 colors
-                        if (unique_colors > 4) {  // Allow some margin for edge cases
-                            printf("*** POTENTIAL CORRUPTION: %d colors in 8x8 cell at (%d,%d) (frame %d) ***\n", 
-                                   unique_colors, cell_x, cell_y, render_frames);
-                            corruption_detected = true;
-                            break;
-                        }
-                    }
-                    if (corruption_detected) break;
-                }
-            }
-        }
-        if(debug_show_pixel) {
-            debug_show_pixel = false;
-            show_pixel_RGB((uint8_t*)framebuffer + width * 40 * 4);
-            show_pixel_RGB((uint8_t*)framebuffer + width * 40 * 4 + 12);
-        }
         vdp_draws = t;
     }
 }
@@ -772,8 +418,8 @@ void ti99_update(uint32_t time) {
     uint32_t time_since_last_update = time - last_update_time;
     last_update_time = time;
     
-    // CPU timing calculation - slow down for analysis
-    uint32_t cycles_this_frame = (TI_CPU_CLK * time_since_last_update / 1000) / 4; // Run at 1/4 speed for analysis
+    // CPU timing calculation - normal speed
+    uint32_t cycles_this_frame = (TI_CPU_CLK * time_since_last_update / 1000);
     
     // Update statistics
     if (time > last_render_second + 1000) {

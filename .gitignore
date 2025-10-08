@@ -35,3 +35,5 @@ build-2025
 ti99-emulator
 *.o
 .vscode/launch-backup.json
+emulator_output.log
+test_output.log
